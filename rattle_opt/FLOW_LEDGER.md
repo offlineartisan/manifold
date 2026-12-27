@@ -43,4 +43,29 @@
   - `n=500000`: `stable_sort=161.754ms`, `radix8=21.364ms (7.57x)`, `radix11=10.425ms (15.52x)`
 
 ## Step 3: Native Backport & Multi-Target Verification
-- Pending.
+- **Branch:** `perf/morton-radix-sort` (head `805d844`, 5 files, `+116/-16`, 0 `rattle_opt/` files)
+- **Changes:**
+  - `src/collider.h`: added `collider_internal::RadixSortIndicesByKey` (stable 11-11-10 LSD radix sort, heap-allocated 20 KiB histograms, early return when already sorted, single-bucket pass skip, fallback to `std::stable_sort` for `n < 128`).
+  - `src/sort.cpp`: replaced indirect `stable_sort` in `MergeMeshGLP`, `SortVerts`, and `SortFaces`.
+  - `src/boolean2.cpp`, `src/boolean2_offset.cpp`: replaced indirect `std::stable_sort` in 2D collider construction.
+  - `test/utils_test.cpp`: added `Utils.RadixSortIndicesByKeyMatchesStableSort`.
+- **Verification:**
+  - Full unit tests (`./build_opt/test/manifold_test --gtest_brief=1`): **983/983 PASSED** (94.6s).
+  - ASan + UBSan (`RelWithDebInfo`, `-fsanitize=address,undefined -fno-omit-frame-pointer`): **187/187 PASSED** (`Utils.*:Boolean.Empty*:Boolean.Tetra*:Boolean.Cube*:CrossSection.*:Manifold.GetMeshGL*`).
+  - Compiler warnings (`build_opt`): **0 warnings**.
+  - `clang-format --dry-run --Werror` on all 5 touched files: **CLEAN** (exit 0).
+  - Stack usage (`-fstack-usage` on `src/sort.cpp`): `RadixSortIndicesByKey` = **128 B**, `SortVerts` = **192 B**, `SortFaces` = **160 B**.
+  - Output parity (`pc_base` vs `pc_opt`, FNV-1a on `vertProperties`, `triVerts`, `mergeFromVert`, `mergeToVert`): **0 diffs** across shuffled `Sphere(128)`, `Sphere(256)`, `Sphere(512)`.
+  - Planted-bug checks (standalone `src/collider.h`):
+    - Shift `11 -> 10`: caught (`RED: mismatch caught!`).
+    - Early-return condition corrupted: caught (`RED: mismatch caught!`).
+- **Interleaved Pinned CPU-0 Benchmarks (AMD Ryzen 9 7900X3D, GCC 16.2.1, `-O3 -ffp-contract=off -fexcess-precision=standard`, `MANIFOLD_PAR=OFF`):**
+  - `UnsortedMergeSoup Sphere(512)` (`131,072` tris, 8 rounds): `1031.40 ms` med (`548.28 ms` min) -> `718.19 ms` med (`457.97 ms` min) = **1.44x med (1.20x min)**.
+  - `UnsortedFromMeshGL Sphere(1024)` (`524,288` tris, 8 rounds): `1632.22 ms` med (`1099.08 ms` min) -> `1433.30 ms` med (`1006.08 ms` min) = **1.14x med (1.09x min)**.
+  - Direct Morton vertex index sort (`bench_real_morton_sort`, strictly interleaved):
+    - `Sphere(128)` (`n=4,098`, 40 rounds): `0.038 ms` -> `0.016 ms` (**2.36x** med, **2.28x** min)
+    - `Sphere(256)` (`n=16,386`, 25 rounds): `0.699 ms` -> `0.067 ms` (**10.41x** med, **10.46x** min)
+    - `Sphere(512)` (`n=65,538`, 25 rounds): `14.065 ms` -> `0.286 ms` (**49.14x** med, **25.26x** min)
+    - `Sphere(1024)` (`n=262,146`, 20 rounds): `110.392 ms` -> `6.757 ms` (**16.34x** med, **40.96x** min)
+- **Untificate lint (`PR_BODY.md`):** `passed: true`, `next_step: "stop"`, `total_per100w: 0.34`.
+- **Cleanroom `dsp_core` candidates:** None needed — `expand_bits2_u32`, `expand_bits2_u32x8`, `morton32_scalar`, and `arborx_kernels` already covered Morton bit expansion cleanly. Optional future candidate: a small `radix_digit_u32x8` helper in `dsp_core` (if reused by other radix-sort repos).
