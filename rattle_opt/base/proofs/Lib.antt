@@ -1,0 +1,8 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from native.List use elements, length-set
+
+pub ruleset default_tactic = (with_elements, auto, elements, length-set)

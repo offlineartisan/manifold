@@ -1,0 +1,37 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌-◌, ◌≤◌
+from Rattle.manifold_opt.specs use expand2_u32, radix_digit_spec
+use Rattle.manifold_opt.crate.given
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub manifold_spread_bits3_batch_opt {𝓁} : given.manifold_spread_bits3_batch_opt-given {𝓁, _}
+manifold_spread_bits3_batch_opt = record {
+  sb3_opt_main = λ now.
+    (now.i ≤ length now.args.v.now)
+    × (length now.out.old ≡ length now.args.v.now)
+    × ((k : ℕ) → k < now.i → get_or now.out.old k 0 ≡ expand2_u32 (get_or now.args.v.now k 0));
+  sb3_opt_main-measure = λ now. length now.args.v - now.i;
+  sb3_opt_tail = λ now.
+    (now.i ≤ length now.args.v.now)
+    × (length now.out.old ≡ length now.args.v.now)
+    × ((k : ℕ) → k < now.i → get_or now.out.old k 0 ≡ expand2_u32 (get_or now.args.v.now k 0));
+  sb3_opt_tail-measure = λ now. length now.args.v - now.i;
+}
+
+abbrev pub manifold_radix_hist_opt {𝓁} : given.manifold_radix_hist_opt-given {𝓁, _}
+manifold_radix_hist_opt = record {
+  rh_opt_main = λ now.
+    (now.i ≤ length now.args.codes.now)
+    × (length now.digits.old ≡ length now.args.codes.now)
+    × ((k : ℕ) → k < now.i → get_or now.digits.old k 0 ≡ radix_digit_spec (get_or now.args.codes.now k 0) now.args.shift now.args.mask);
+  rh_opt_main-measure = λ now. length now.args.codes - now.i;
+  rh_opt_tail = λ now.
+    (now.i ≤ length now.args.codes.now)
+    × (length now.digits.old ≡ length now.args.codes.now)
+    × ((k : ℕ) → k < now.i → get_or now.digits.old k 0 ≡ radix_digit_spec (get_or now.args.codes.now k 0) now.args.shift now.args.mask);
+  rh_opt_tail-measure = λ now. length now.args.codes - now.i;
+}

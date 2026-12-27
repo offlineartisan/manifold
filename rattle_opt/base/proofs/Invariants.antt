@@ -1,0 +1,27 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌-◌, ◌≤◌
+from Rattle.manifold_base.specs use expand2_u32, radix_digit_spec
+use Rattle.manifold_base.crate.given
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub manifold_spread_bits3_batch_base {𝓁} : given.manifold_spread_bits3_batch_base-given {𝓁, _}
+manifold_spread_bits3_batch_base = record {
+  sb3_base = λ now.
+    (now.i ≤ length now.args.v.now)
+    × (length now.out.old ≡ length now.args.v.now)
+    × ((k : ℕ) → k < now.i → get_or now.out.old k 0 ≡ expand2_u32 (get_or now.args.v.now k 0));
+  sb3_base-measure = λ now. length now.args.v - now.i;
+}
+
+abbrev pub manifold_radix_hist_base {𝓁} : given.manifold_radix_hist_base-given {𝓁, _}
+manifold_radix_hist_base = record {
+  rh_base = λ now.
+    (now.i ≤ length now.args.codes.now)
+    × (length now.digits.old ≡ length now.args.codes.now)
+    × ((k : ℕ) → k < now.i → get_or now.digits.old k 0 ≡ radix_digit_spec (get_or now.args.codes.now k 0) now.args.shift now.args.mask);
+  rh_base-measure = λ now. length now.args.codes - now.i;
+}

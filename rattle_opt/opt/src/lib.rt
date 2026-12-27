@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) AVX2 SIMD kernels
+//! for `elalish/manifold`, proved bit-exact (Regime A) against `manifold_base` specifications:
+//! - `manifold_spread_bits3_batch_opt`: `u32x8` bit-expansion via `dsp_core::expand_bits2_u32x8`
+//! - `manifold_morton32_batch_opt`: delegates to `arborx_kernels::morton32_batch_opt`
+//! - `manifold_radix_hist_opt`: `u32x8` radix-digit extraction
+
+use arborx_kernels::morton32_batch_opt;
+use core::simd::prelude::*;
+use dsp_core::{expand_bits2_u32x8, load_u32x8, store_u32x8};
+use manifold_base::{manifold_radix_digit_scalar, manifold_spread_bits3_scalar};
+
+ghost { from native.List use get_or };
+
+#[inline(never)]
+pub fn manifold_spread_bits3_batch_opt(v: &[u32], out: &mut [u32])
+    requires { length out.old ≡ length v.now }
+    ensures len { length out.new ≡ length v.now }
+    ensures elems {
+        (k : ℕ) → k < length v.now →
+            get_or out.new k 0 ≡ specs.expand2_u32 (get_or v.now k 0)
+    }
+{
+    let n = v.len();
+    let mut i: usize = 0;
+    'sb3_opt_main: while i + 8 <= n {
+        let vv = load_u32x8(v, i);
+        store_u32x8(out, i, expand_bits2_u32x8(vv));
+        i += 8;
+    }
+    'sb3_opt_tail: while i < n {
+        out[i] = manifold_spread_bits3_scalar(v[i]);
+        i += 1;
+    }
+}
+
+#[inline(never)]
+pub fn manifold_morton32_batch_opt(x: &[u32], y: &[u32], z: &[u32], out: &mut [u32])
+    requires { (length y.now ≡ length x.now) × (length z.now ≡ length x.now) × (length out.old ≡ length x.now) }
+    ensures len { length out.new ≡ length x.now }
+    ensures elems {
+        (k : ℕ) → k < length x.now →
+            get_or out.new k 0 ≡ specs.morton32_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+{
+    morton32_batch_opt(x, y, z, out);
+}
+
+#[inline(never)]
+pub fn manifold_radix_hist_opt(
+    codes: &[u32],
+    shift: u32,
+    mask: u32,
+    digits: &mut [u32],
+)
+    requires { (shift < 32) × (length digits.old ≡ length codes.now) }
+    ensures len { length digits.new ≡ length codes.now }
+    ensures elems {
+        (k : ℕ) → k < length codes.now →
+            get_or digits.new k 0 ≡ specs.radix_digit_spec (get_or codes.now k 0) shift mask
+    }
+{
+    let n = codes.len();
+    let vshift = u32x8::splat(shift);
+    let vmask = u32x8::splat(mask);
+    let mut i: usize = 0;
+    'rh_opt_main: while i + 8 <= n {
+        let vc = load_u32x8(codes, i);
+        let res = (vc >> vshift) & vmask;
+        store_u32x8(digits, i, res);
+        i += 8;
+    }
+    'rh_opt_tail: while i < n {
+        digits[i] = manifold_radix_digit_scalar(codes[i], shift, mask);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_manifold_opt_smoke() {
+    let x = [0u32, 1, 2, 3, 1023, 5, 6, 7, 8, 9, 10];
+    let y = [0u32, 0, 1, 2, 0, 3, 4, 5, 6, 7, 8];
+    let z = [0u32, 1, 0, 1, 1023, 2, 3, 4, 5, 6, 7];
+    let mut out = [0u32; 11];
+    manifold_morton32_batch_opt(&x, &y, &z, &mut out);
+    assert_eq!(out[0], 0u32);
+    assert_eq!(out[1], 5u32);
+    assert_eq!(out[4], 0x24924924u32 | 0x09249249u32);
+
+    let mut sb = [0u32; 11];
+    manifold_spread_bits3_batch_opt(&x, &mut sb);
+    assert_eq!(sb[1], 1u32);
+    assert_eq!(sb[4], 0x09249249u32);
+
+    let mut digits = [0u32; 11];
+    manifold_radix_hist_opt(&out, 0, 0xFF, &mut digits);
+    assert_eq!(digits[1], 5u32);
+    assert_eq!(digits[4], out[4] & 0xFFu32);
+}

@@ -1,0 +1,55 @@
+-- SPDX-License-Identifier: Apache-2.0
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use u_bin_lane, u_splat_lane
+use Rattle.manifold_opt.crate.needs
+from Rattle.manifold_opt.specs use expand2_u32, radix_digit_spec
+from native.List use elements, get_or, length-set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, elements, length-set)
+
+pub manifold_spread_bits3_batch_opt-sb3_opt_main-preserved {𝓁} : needs.manifold_spread_bits3_batch_opt-sb3_opt_main-preserved-goal {𝓁}
+manifold_spread_bits3_batch_opt-sb3_opt_main-preserved known =
+    let i = known.sb3_opt_main.i in
+    let prev = known.sb3_opt_main.invariant.2 in
+    (omega, omega, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ known.store_u32x8.ensures.before k lt_i ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst = ap (λ idx. get_or known.borrow-store_u32x8.new idx 0) (sym hk) ∙ known.store_u32x8.ensures.inside l hl in
+              let lv = known.load_u32x8-vv.ensures.value l hl ∙ ap (λ idx. get_or known.args.v.now idx 0) hk in
+              let he = known.expand_bits2_u32x8.ensures.value l hl ∙ ap expand2_u32 lv in
+              grind_qf only (hst, he)
+        ])
+
+pub manifold_radix_hist_opt-rh_opt_main-preserved {𝓁} : needs.manifold_radix_hist_opt-rh_opt_main-preserved-goal {𝓁}
+manifold_radix_hist_opt-rh_opt_main-preserved known =
+    let i = known.rh_opt_main.i in
+    let prev = known.rh_opt_main.invariant.2 in
+    (omega, omega, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ known.store_u32x8.ensures.before k lt_i ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 8 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst = ap (λ idx. get_or known.borrow-store_u32x8.new idx 0) (sym hk) ∙ known.store_u32x8.ensures.inside l hl in
+              let lc = known.load_u32x8-vc.ensures.value l hl ∙ ap (λ idx. get_or known.args.codes.now idx 0) hk in
+              let hs = u_splat_lane 8 known.args.shift l known.splat-vshift.result known.splat-vshift.ensures.value hl in
+              let hm = u_splat_lane 8 known.args.mask l known.splat-vmask.result known.splat-vmask.ensures.value hl in
+              let hshr = u_bin_lane (λ a b. a / (2 ^ (b % 32))) known.load_u32x8-vc.result known.splat-vshift.result known.shr.result l known.shr.ensures.value omega omega in
+              let hshr' : get_or known.shr.result l 0 ≡ get_or known.args.codes.now k 0 / (2 ^ (known.args.shift % 32)) =
+                  hshr ∙ ap (λ b. get_or known.load_u32x8-vc.result l 0 / (2 ^ (b % 32))) hs ∙ ap (λ a. a / (2 ^ (known.args.shift % 32))) lc in
+              let hand = u_bin_lane bit_and known.shr.result known.splat-vmask.result known.bitand-res.result l known.bitand-res.ensures.value omega omega in
+              grind_qf only (hst, hand, hshr', hm)
+        ])

@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) scalar base kernels
+//! modeling `elalish/manifold`'s 30-bit 3D Morton Z-order encoding (`src/collider.h`):
+//! - `manifold_spread_bits3_scalar`: 10-bit -> 30-bit expansion (reuses `dsp_core::expand_bits2_u32`)
+//! - `manifold_morton32_batch_base`: 30-bit 3D Morton encoding (delegates to `arborx_kernels`)
+//! - `manifold_morton_radix_key_batch_base`: extracts 8-bit LSD radix digit for pass `shift`
+
+use arborx_kernels::morton32_batch_base;
+use dsp_core::{expand_bits2_u32, morton32_scalar};
+
+ghost { from native.List use get_or };
+
+#[inline(always)]
+pub fn manifold_spread_bits3_scalar(v: u32) -> u32
+    ensures { result ≡ specs.expand2_u32 v }
+{
+    expand_bits2_u32(v)
+}
+
+pub fn manifold_spread_bits3_batch_base(v: &[u32], out: &mut [u32])
+    requires { length out.old ≡ length v.now }
+    ensures len { length out.new ≡ length v.now }
+    ensures elems {
+        (k : ℕ) → k < length v.now →
+            get_or out.new k 0 ≡ specs.expand2_u32 (get_or v.now k 0)
+    }
+{
+    let n = v.len();
+    let mut i: usize = 0;
+    'sb3_base: while i < n {
+        out[i] = manifold_spread_bits3_scalar(v[i]);
+        i += 1;
+    }
+}
+
+/// 10-bit 3D Morton encoding matching `manifold::Collider::MortonCode` axis layout
+/// (`x * 4 + y * 2 + z = (spread(x) << 2) | (spread(y) << 1) | spread(z)`).
+/// Directly delegates to `@rattle_dsp_proofs//spatial_hpc/arborx::morton32_batch_base`.
+pub fn manifold_morton32_batch_base(x: &[u32], y: &[u32], z: &[u32], out: &mut [u32])
+    requires { (length y.now ≡ length x.now) × (length z.now ≡ length x.now) × (length out.old ≡ length x.now) }
+    ensures len { length out.new ≡ length x.now }
+    ensures elems {
+        (k : ℕ) → k < length x.now →
+            get_or out.new k 0 ≡ specs.morton32_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+{
+    morton32_batch_base(x, y, z, out);
+}
+
+#[inline(always)]
+pub fn manifold_radix_digit_scalar(code: u32, shift: u32, mask: u32) -> u32
+    requires { shift < 32 }
+    ensures { result ≡ specs.radix_digit_spec code shift mask }
+{
+    (code >> shift) & mask
+}
+
+/// Indirect histogram count pass matching `manifold` Morton LSD radix sort
+/// (`counts[(codes[i] >> shift) & mask] += 1`).
+pub fn manifold_radix_hist_base(
+    codes: &[u32],
+    shift: u32,
+    mask: u32,
+    digits: &mut [u32],
+)
+    requires { (shift < 32) × (length digits.old ≡ length codes.now) }
+    ensures len { length digits.new ≡ length codes.now }
+    ensures elems {
+        (k : ℕ) → k < length codes.now →
+            get_or digits.new k 0 ≡ specs.radix_digit_spec (get_or codes.now k 0) shift mask
+    }
+{
+    let n = codes.len();
+    let mut i: usize = 0;
+    'rh_base: while i < n {
+        digits[i] = manifold_radix_digit_scalar(codes[i], shift, mask);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_manifold_base_smoke() {
+    let x = [0u32, 1, 2, 3, 1023, 5, 6, 7, 8];
+    let y = [0u32, 0, 1, 2, 0, 3, 4, 5, 6];
+    let z = [0u32, 1, 0, 1, 1023, 2, 3, 4, 5];
+    let mut out = [0u32; 9];
+    manifold_morton32_batch_base(&x, &y, &z, &mut out);
+    assert_eq!(out[0], 0u32);
+    assert_eq!(out[1], 5u32); // 1*4 + 0*2 + 1
+    assert_eq!(out[4], 0x24924924u32 | 0x09249249u32); // x=1023, y=0, z=1023
+
+    let mut sb = [0u32; 9];
+    manifold_spread_bits3_batch_base(&x, &mut sb);
+    assert_eq!(sb[1], 1u32);
+    assert_eq!(sb[2], 8u32);
+    assert_eq!(sb[4], 0x09249249u32);
+    assert_eq!(morton32_scalar(1, 0, 1), 5u32);
+
+    let mut digits = [0u32; 9];
+    manifold_radix_hist_base(&out, 0, 0xFF, &mut digits);
+    assert_eq!(digits[1], 5u32);
+}
